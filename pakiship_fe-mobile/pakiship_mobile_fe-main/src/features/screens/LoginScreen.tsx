@@ -10,6 +10,7 @@ import {
   Modal,
   Pressable,
   StyleSheet,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -19,6 +20,7 @@ import { RootStackParamList } from '@navigation/types';
 import { authApi } from '../services/authApi';
 import { normalizeAppRole, useAuthSession } from '../context/AuthSessionContext';
 import type { AuthUser } from '../types/authTypes';
+import Constants from 'expo-constants';
 
 const COLORS = {
   primary: '#39B5A8',
@@ -107,10 +109,10 @@ export default function LoginScreen({ onBackToLauncher }: LoginScreenProps) {
       const appRole = normalizeAppRole(result.user.role);
 
       if (appRole === 'driver') {
-        navigation.reset({
-          index: 0,
-          routes: [{ name: 'DriverHome' }],
-        });
+        const hostUri = Constants.expoConfig?.hostUri;
+        const hostIp = hostUri ? hostUri.split(':')[0] : '192.168.1.17';
+        const driverAppUrl = `exp://${hostIp}:8081`;
+        Linking.openURL(driverAppUrl);
         return;
       }
 
