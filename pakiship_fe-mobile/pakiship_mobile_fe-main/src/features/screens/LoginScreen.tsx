@@ -109,10 +109,10 @@ export default function LoginScreen({ onBackToLauncher }: LoginScreenProps) {
       const appRole = normalizeAppRole(result.user.role);
 
       if (appRole === 'driver') {
-        navigation.reset({
-          index: 0,
-          routes: [{ name: 'DriverHome' }],
-        });
+        const hostUri = Constants.expoConfig?.hostUri;
+        const hostIp = hostUri ? hostUri.split(':')[0] : '192.168.1.17';
+        const driverAppUrl = `exp://${hostIp}:8081`;
+        Linking.openURL(driverAppUrl);
         return;
       }
 
