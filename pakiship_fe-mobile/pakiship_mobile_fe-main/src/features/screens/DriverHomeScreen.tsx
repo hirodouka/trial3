@@ -647,7 +647,7 @@ function WelcomeTutorial({
                 <View />
               )}
               <Pressable style={styles.tutorialNextButton} onPress={onNext}>
-                <Text style={tutorialStep === 4 ? styles.tutorialNextText : styles.tutorialNextText}>{step === 4 ? 'Finish' : 'Next'}</Text>
+                <Text style={styles.tutorialNextText}>{step === 4 ? 'Finish' : 'Next'}</Text>
                 <MaterialCommunityIcons name="arrow-right" size={16} color={palette.card} />
               </Pressable>
             </View>
