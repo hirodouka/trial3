@@ -223,8 +223,9 @@ const topStats: StatItem[] = [
 
 export default function DriverHomeScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList, 'DriverHome'>>();
-  const { clearCurrentUser } = useAuthSession();
+  const { currentUser, clearCurrentUser } = useAuthSession();
   const [jobsState, setJobsState] = useState<DriverJob[]>(initialJobs);
+  const driverName = useMemo(() => currentUser?.fullName?.trim() || 'Driver', [currentUser]);
   const [tab, setTab] = useState<'home' | 'jobs'>('home');
   const [deliveryTypeFilter, setDeliveryTypeFilter] = useState<DeliveryType>('direct');
   const [jobFilter, setJobFilter] = useState<JobStatus>('available');
@@ -364,6 +365,7 @@ export default function DriverHomeScreen() {
           showsVerticalScrollIndicator={false}
         >
           <ProfileCard
+            driverName={driverName}
             isOnline={isOnline}
             profileImageUri={profileImageUri}
             onToggleOnline={() => setIsOnline((current) => !current)}
@@ -806,12 +808,14 @@ function NotificationMenu({
 }
 
 function ProfileCard({
+  driverName,
   isOnline,
   profileImageUri,
   onToggleOnline,
   onPressCamera,
   onlineToggleRef,
 }: {
+  driverName: string;
   isOnline: boolean;
   profileImageUri: string | null;
   onToggleOnline: () => void;
@@ -835,7 +839,7 @@ function ProfileCard({
 
       <View style={styles.profileContent}>
         <View style={styles.profileHeaderRow}>
-          <Text style={styles.profileName}>User</Text>
+          <Text style={styles.profileName}>{driverName}</Text>
           <Pressable
             ref={onlineToggleRef}
             collapsable={false}
