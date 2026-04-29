@@ -15,12 +15,15 @@ Welcome to the unified workspace for the PakiSHIP Mobile Application architectur
 
 ### Terminal A - Node API Server
 ```bash
-cd /c/Users/Bopbopgurl/Downloads/Mirror/pakiship_be-mobile
+cd pakiship_be-mobile
+npm install
+npm run build
 npm run start
 ```
 
 ### Terminal B - Native Bundle
 ```bash
-cd /c/Users/Bopbopgurl/Downloads/Mirror/pakiship_fe-mobile/pakiship_mobile_fe-main
+cd pakiship_fe-mobile/pakiship_mobile_fe-main
+npm run setup
 npm start
 ```
