@@ -16,7 +16,7 @@ function getSessionUser(request: Request) {
   return (request as Request & { user: SessionPayload }).user;
 }
 
-@Controller("customer/notifications")
+@Controller("pakiship/mobile/customer/notifications")
 @UseGuards(SessionAuthGuard)
 export class CustomerNotificationsController {
   constructor(private readonly customerNotificationsService: CustomerNotificationsService) {}

@@ -92,6 +92,8 @@ export class CustomerDashboardService {
           delivery_address: string | null;
           status: string;
           updated_at: string | null;
+          tracking_progress_label: string | null;
+          assigned_driver_id: string | null;
         }>
       | null = null;
 
@@ -99,9 +101,9 @@ export class CustomerDashboardService {
       const admin = this.supabaseService.createAdminClient();
       const result = await admin
         .from("parcel_drafts")
-        .select("id, tracking_number, pickup_address, delivery_address, status, updated_at")
+        .select("id, tracking_number, pickup_address, delivery_address, status, updated_at, tracking_progress_label, assigned_driver_id")
         .eq("user_id", session.userId)
-        .eq("status", "submitted")
+        .in("status", ["submitted", "delivered"]) // Only allowed DB statuses
         .order("updated_at", { ascending: false })
         .limit(100);
 
@@ -120,7 +122,14 @@ export class CustomerDashboardService {
       trackingNumber: item.tracking_number || item.id,
       from: item.pickup_address || "Unknown origin",
       to: item.delivery_address || "Unknown destination",
-      status: "In Transit",
+      status: item.tracking_progress_label || (
+        item.status === "submitted" 
+          ? (item.assigned_driver_id ? "Confirmed" : "Finding Driver")
+          : item.status === "delivered"
+            ? "Delivered"
+            : "In Transit"
+      ),
+      isLive: item.status !== "submitted",
       rawStatus: item.status,
       updatedAt: item.updated_at,
       timeLabel: formatRelativeTime(item.updated_at),

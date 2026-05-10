@@ -113,6 +113,7 @@ export default function SignupStep3Screen() {
         city,
         province,
         password,
+        documents: Object.keys(docs).filter(k => docs[k as keyof DocumentState]),
       });
 
       Alert.alert('Registration Complete', 'Welcome to PakiSHIP!', [

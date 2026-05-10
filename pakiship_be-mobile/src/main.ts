@@ -2,8 +2,12 @@ import "dotenv/config";
 import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module";
+import * as dns from 'node:dns';
+
+dns.setDefaultResultOrder('ipv4first');
 
 async function bootstrap() {
+  console.log('--- BACKEND STARTING (v2: forcing IPv4) ---');
   const app = await NestFactory.create(AppModule);
   const frontendOrigin =
     process.env.FRONTEND_ORIGIN ||

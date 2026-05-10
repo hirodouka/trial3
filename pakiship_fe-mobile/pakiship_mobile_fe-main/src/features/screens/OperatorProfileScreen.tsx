@@ -40,32 +40,51 @@ type ToggleItemProps = {
   onValueChange: (value: boolean) => void;
 };
 
+import { apiRequest } from '../services/api';
+
 export default function OperatorProfileScreen() {
   const navigation = useNavigation<any>();
   const { currentUser } = useAuthSession();
   
   const [activeTab, setActiveTab] = useState<TabType>('profile');
   const [isEditing, setIsEditing] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
-  const [showPass, setShowPass] = useState({ current: false, new: false });
   
   const [profilePicture, setProfilePicture] = useState<string | null>(null);
 
   const [profileData, setProfileData] = useState({
-    name: "Juan Dela Cruz",
-    email: "juandelacruz@pakiship.ph",
-    phone: "09123456789",
-    birthDate: "2005-06-01",
-    hubLocation: "BGC Central Hub",
-    hubAddress: "Taguig City, Metro Manila",
+    name: '',
+    email: '',
+    phone: 'N/A',
+    birthDate: 'N/A',
+    hubLocation: 'BGC Central Hub',
+    hubAddress: 'Taguig City, Metro Manila',
   });
 
+  const fetchHubData = async () => {
+    try {
+      setLoading(true);
+      const hubRes = await apiRequest('/pakiship/mobile/operator/hub-summary');
+      const [y, m, d] = (currentUser?.dob || '').split('-');
+      const displayDob = m && d && y ? `${m}/${d}/${y}` : (currentUser?.dob || 'N/A');
+
+      setProfileData(prev => ({
+        ...prev,
+        name: currentUser?.fullName || 'Operator',
+        email: currentUser?.email || 'operator@pakiship.ph',
+        birthDate: displayDob,
+        hubLocation: hubRes.hubName,
+      }));
+    } catch (error) {
+      console.error('Failed to fetch hub data:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    setProfileData((previous) => ({
-      ...previous,
-      name: currentUser?.fullName?.trim() || previous.name,
-      email: currentUser?.email?.trim().toLowerCase() || previous.email,
-    }));
+    fetchHubData();
   }, [currentUser]);
 
   const [preferences, setPreferences] = useState({
@@ -74,6 +93,8 @@ export default function OperatorProfileScreen() {
     parcelAlerts: true,
     twoFactor: false,
   });
+
+  if (loading) return null;
 
   const [docs, setDocs] = useState({
     dti: { url: 'verified', type: 'image/png' },

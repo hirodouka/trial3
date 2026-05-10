@@ -35,22 +35,32 @@ interface DropoffParcel {
   receivedAt?: string;
 }
 
-const pendingParcels: DropoffParcel[] = [
-  { id: "p1", trackingNumber: "PKS-2026-001241", sender: "GlobalShop PH", recipient: "Maria Santos", expectedArrival: "2:30 PM", status: "pending", packageSize: "Medium", origin: "Makati City" },
-  { id: "p2", trackingNumber: "PKS-2026-001242", sender: "Juan Dela Cruz", recipient: "Pedro Garcia", expectedArrival: "3:00 PM", status: "pending", packageSize: "Small", origin: "Quezon City" },
-];
-
-const receivedTodayParcels: DropoffParcel[] = [
-  { id: "r1", trackingNumber: "PKS-2026-001230", sender: "GlobalShop PH", recipient: "Lisa Torres", expectedArrival: "9:00 AM", receivedAt: "9:12 AM", status: "received", packageSize: "Small", origin: "Makati City" },
-];
+import { apiRequest } from "../services/api";
 
 export default function ReceiveParcelScreen() {
   const navigation = useNavigation<any>();
   const [searchQuery, setSearchQuery] = useState("");
-  const [pending, setPending] = useState(pendingParcels);
-  const [received, setReceived] = useState(receivedTodayParcels);
+  const [pending, setPending] = useState<DropoffParcel[]>([]);
+  const [received, setReceived] = useState<DropoffParcel[]>([]);
   const [scanningParcel, setScanningParcel] = useState<DropoffParcel | null>(null);
   const [isScanning, setIsScanning] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  const fetchParcels = async () => {
+    try {
+      setLoading(true);
+      const res = await apiRequest('/pakiship/mobile/operator/pending-parcels');
+      setPending(res.parcels || []);
+    } catch (error) {
+      console.error('Failed to fetch operator parcels:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchParcels();
+  }, []);
 
   const handleScan = (parcel: DropoffParcel) => {
     setScanningParcel(parcel);
@@ -63,13 +73,19 @@ export default function ReceiveParcelScreen() {
     }, 2500);
   };
 
-  const handleReceive = (parcel: DropoffParcel) => {
-    const timeStr = new Date().toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' });
-    const updated: DropoffParcel = { ...parcel, status: "received", receivedAt: timeStr };
-    setPending(prev => prev.filter(p => p.id !== parcel.id));
-    setReceived(prev => [updated, ...prev]);
-    setScanningParcel(null);
-    Alert.alert("Success", "Parcel received correctly!");
+  const handleReceive = async (parcel: DropoffParcel) => {
+    try {
+      await apiRequest(`/pakiship/mobile/operator/receive/${parcel.id}`, { method: 'POST' });
+      const timeStr = new Date().toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' });
+      const updated: DropoffParcel = { ...parcel, status: "received", receivedAt: timeStr };
+      setPending(prev => prev.filter(p => p.id !== parcel.id));
+      setReceived(prev => [updated, ...prev]);
+      setScanningParcel(null);
+      Alert.alert("Success", "Parcel received correctly!");
+    } catch (error) {
+      console.error('Failed to receive parcel:', error);
+      Alert.alert("Error", "Could not process parcel. Please try again.");
+    }
   };
 
   return (

@@ -1,8 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import * as ImagePicker from 'expo-image-picker';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import type { RefObject } from 'react';
 import {
   Image,
@@ -17,6 +16,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthSession } from '../context/AuthSessionContext';
+import { apiRequest } from '../services/api';
+import { authApi } from '../services/authApi';
+import { LogoutModal } from '../shared/components/LogoutModal';
 import type { RootStackParamList } from '../../lib/navigation/types';
 
 export type JobStatus = 'available' | 'in-progress' | 'completed';
@@ -224,19 +226,113 @@ const topStats: StatItem[] = [
 export default function DriverHomeScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList, 'DriverHome'>>();
   const { currentUser, clearCurrentUser } = useAuthSession();
-  const [jobsState, setJobsState] = useState<DriverJob[]>(initialJobs);
+  const [jobsState, setJobsState] = useState<DriverJob[]>([]);
   const driverName = useMemo(() => currentUser?.fullName?.trim() || 'Driver', [currentUser]);
   const [tab, setTab] = useState<'home' | 'jobs'>('home');
   const [deliveryTypeFilter, setDeliveryTypeFilter] = useState<DeliveryType>('direct');
   const [jobFilter, setJobFilter] = useState<JobStatus>('available');
-  const [isOnline, setIsOnline] = useState(true);
+  const [isOnline, setIsOnline] = useState(false);
   const [profileImageUri, setProfileImageUri] = useState<string | null>(null);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [hasUnreadNotifications, setHasUnreadNotifications] = useState(true);
   const [callJob, setCallJob] = useState<DriverJob | null>(null);
   const [showStatusErrorModal, setShowStatusErrorModal] = useState(false);
-  const [showTutorial, setShowTutorial] = useState(true);
+  const [showTutorial, setShowTutorial] = useState(false); // Default to false for real logic
   const [tutorialStep, setTutorialStep] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [stats, setStats] = useState<StatItem[]>([]);
+
+  const fetchDashboard = async () => {
+    try {
+      setLoading(true);
+      const [earningsRes, jobsRes, profileRes] = await Promise.all([
+        apiRequest('/pakiship/mobile/driver/earnings?period=today'),
+        apiRequest('/pakiship/mobile/driver/jobs'),
+        apiRequest('/pakiship/mobile/driver/profile'),
+      ]);
+
+      setIsOnline(profileRes.isOnline);
+      setProfileImageUri(profileRes.profilePicture);
+
+      // Map stats
+      const newStats: StatItem[] = [
+        {
+          key: 'earnings',
+          label: "TODAY'S EARNINGS",
+          value: `P${earningsRes.totalAmount}`,
+          footnote: `From ${earningsRes.completedJobs} jobs`,
+          icon: 'currency-php',
+          highlighted: true,
+        },
+        {
+          key: 'deliveries',
+          label: 'DELIVERIES TODAY',
+          value: String(earningsRes.completedJobs),
+          footnote: 'Target: 10',
+          icon: 'cube-outline',
+        },
+        {
+          key: 'acceptance',
+          label: 'ACCEPTANCE RATE',
+          value: `${Math.round(profileRes.acceptanceRate * 100)}%`,
+          footnote: profileRes.acceptanceRate > 0.9 ? 'High' : 'Normal',
+          icon: 'trending-up',
+        },
+        {
+          key: 'online',
+          label: 'DOCUMENT STATUS',
+          value: profileRes.documentsStatus.toUpperCase(),
+          footnote: 'Verified',
+          icon: 'shield-check-outline',
+        },
+      ];
+      setStats(newStats);
+
+      // Map jobs
+      const mappedJobs: DriverJob[] = (jobsRes.jobs || []).map((job: any) => ({
+        id: job.id,
+        tag: job.jobNumber,
+        size: job.packageSize,
+        pickup: job.pickup,
+        dropoff: job.dropoff,
+        distance: job.distance,
+        customer: job.customerName,
+        customerPhone: job.customerPhone,
+        earnings: job.earnings,
+        status: job.status,
+        deliveryType: 'direct',
+        packageDescription: job.packageDescription,
+        specialInstructions: job.specialInstructions,
+      }));
+      setJobsState(mappedJobs);
+
+    } catch (error) {
+      console.error('Failed to fetch driver dashboard:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchDashboard();
+    }, [])
+  );
+
+  const handleToggleOnline = async () => {
+    try {
+      const res = await apiRequest('/pakiship/mobile/driver/online-status', {
+        method: 'PATCH',
+        body: JSON.stringify({ isOnline: !isOnline }),
+      });
+      setIsOnline(res.presence.isOnline);
+    } catch (error) {
+      console.error('Failed to toggle online status:', error);
+      setShowStatusErrorModal(true);
+    }
+  };
+
   const previousTutorialStepRef = useRef(0);
   const scrollViewRef = useRef<ScrollView | null>(null);
   const onlineToggleRef = useRef<View | null>(null);
@@ -272,30 +368,19 @@ export default function DriverHomeScreen() {
     previousTutorialStepRef.current = tutorialStep;
   }, [tutorialStep]);
 
-  const handlePickProfileImage = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      return;
+
+  const handleLogout = async () => {
+    try {
+      await authApi.logout();
+    } catch (e) {
+      console.log('Logout failed:', e);
+    } finally {
+      clearCurrentUser();
+      navigation.reset({
+        index: 0,
+        routes: [{ name: 'Login' }],
+      });
     }
-
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 1,
-    });
-
-    if (!result.canceled && result.assets[0]) {
-      setProfileImageUri(result.assets[0].uri);
-    }
-  };
-
-  const handleLogout = () => {
-    clearCurrentUser();
-    navigation.reset({
-      index: 0,
-      routes: [{ name: 'Login' }],
-    });
   };
 
   return (
@@ -357,8 +442,15 @@ export default function DriverHomeScreen() {
             setShowTutorial(true);
           }}
           onPressProfile={() => navigation.navigate('DriverProfile')}
-          onPressLogout={handleLogout}
+          onPressLogout={() => setShowLogoutModal(true)}
         />
+        
+        <LogoutModal 
+          visible={showLogoutModal}
+          onClose={() => setShowLogoutModal(false)}
+          onConfirm={handleLogout}
+        />
+        
         <ScrollView
           ref={scrollViewRef}
           contentContainerStyle={styles.scrollContent}
@@ -368,8 +460,7 @@ export default function DriverHomeScreen() {
             driverName={driverName}
             isOnline={isOnline}
             profileImageUri={profileImageUri}
-            onToggleOnline={() => setIsOnline((current) => !current)}
-            onPressCamera={handlePickProfileImage}
+            onToggleOnline={handleToggleOnline}
             onlineToggleRef={onlineToggleRef}
           />
 
@@ -385,7 +476,7 @@ export default function DriverHomeScreen() {
               ) : null}
 
               <View ref={statsGridRef} collapsable={false} style={styles.statsGrid}>
-                {topStats.map((stat) => (
+                {stats.map((stat) => (
                   <StatCard
                     key={stat.key}
                     label={stat.label}
@@ -428,7 +519,7 @@ export default function DriverHomeScreen() {
                     job={job}
                     onOpenJob={() => navigation.navigate('JobDetails', { id: job.id })}
                     onCallJob={() => setCallJob(job)}
-                    onUpdateStatus={() => setShowStatusErrorModal(true)}
+                    onUpdateStatus={() => navigation.navigate('UpdateStatus', { id: job.id })}
                   />
                 ))}
               </View>
@@ -812,14 +903,12 @@ function ProfileCard({
   isOnline,
   profileImageUri,
   onToggleOnline,
-  onPressCamera,
   onlineToggleRef,
 }: {
   driverName: string;
   isOnline: boolean;
   profileImageUri: string | null;
   onToggleOnline: () => void;
-  onPressCamera: () => void;
   onlineToggleRef: RefObject<View | null>;
 }) {
   return (
@@ -832,9 +921,6 @@ function ProfileCard({
             <MaterialCommunityIcons name="account-outline" size={34} color={palette.primary} />
           )}
         </View>
-        <Pressable style={styles.cameraBadge} onPress={onPressCamera}>
-          <MaterialCommunityIcons name="camera-outline" size={14} color={palette.card} />
-        </Pressable>
       </View>
 
       <View style={styles.profileContent}>

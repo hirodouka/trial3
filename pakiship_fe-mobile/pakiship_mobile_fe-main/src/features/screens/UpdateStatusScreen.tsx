@@ -17,6 +17,8 @@ import { useJobs } from "../context/JobsContext";
 // Mock Assets
 const logoImg = require("../../assets/icon.png"); 
 
+import { apiRequest } from "../services/api";
+
 type ParcelStatus = "picked-up" | "out-for-delivery" | "delivered";
 
 const statusOptions = [
@@ -56,31 +58,52 @@ export default function UpdateStatusScreen() {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const { id } = route.params || {};
-  const { jobs, updateJobStatus } = useJobs();
   
+  const [job, setJob] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
   const [selectedStatus, setSelectedStatus] = useState<ParcelStatus>("picked-up");
   const [submitted, setSubmitted] = useState(false);
 
-  const job = jobs.find(j => j.id === id) ?? null;
-
-  useEffect(() => {
-    if (!job) {
+  const fetchJobDetail = async () => {
+    try {
+      setLoading(true);
+      const res = await apiRequest(`/pakiship/mobile/driver/jobs/${id}`);
+      setJob({
+        id: id,
+        jobNumber: res.jobNumber,
+        pickup: res.pickup,
+        dropoff: res.dropoff,
+      });
+    } catch (error) {
+      console.error('Failed to fetch job detail:', error);
       Alert.alert("Error", "Job not found");
       navigation.goBack();
+    } finally {
+      setLoading(false);
     }
-  }, [job]);
-
-  if (!job) return null;
-
-  const handleSubmit = () => {
-    if (selectedStatus === "delivered") {
-      updateJobStatus(job.id, "completed");
-    }
-    setSubmitted(true);
-    setTimeout(() => {
-      navigation.navigate("DriverHome");
-    }, 2000);
   };
+
+  useEffect(() => {
+    fetchJobDetail();
+  }, [id]);
+
+  const handleSubmit = async () => {
+    try {
+      await apiRequest(`/pakiship/mobile/driver/jobs/${id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ parcelStatus: selectedStatus }),
+      });
+      setSubmitted(true);
+      setTimeout(() => {
+        navigation.navigate("DriverHome");
+      }, 2000);
+    } catch (error) {
+      console.error('Failed to update status:', error);
+      Alert.alert("Error", "Could not update status. Please try again.");
+    }
+  };
+
+  if (loading || !job) return null;
 
   if (submitted) {
     const chosen = statusOptions.find(s => s.value === selectedStatus)!;

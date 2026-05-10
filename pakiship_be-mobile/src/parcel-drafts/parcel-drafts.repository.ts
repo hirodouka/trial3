@@ -205,6 +205,7 @@ export class ParcelDraftsRepository {
           sender_phone,
           receiver_name,
           receiver_phone,
+          assigned_driver_id,
           created_at,
           updated_at
         `,
@@ -234,6 +235,8 @@ export class ParcelDraftsRepository {
           receiver_phone,
           created_at,
           updated_at,
+          tracking_progress_label,
+          assigned_driver_id,
           parcel_draft_items (
             id,
             item_type,
@@ -244,7 +247,7 @@ export class ParcelDraftsRepository {
         `,
       )
       .eq("user_id", userId)
-      .in("status", ["submitted", "cancelled"])
+      .in("status", ["submitted", "cancelled", "delivered"])
       .order("created_at", { ascending: false });
   }
 
@@ -267,6 +270,8 @@ export class ParcelDraftsRepository {
           receiver_phone,
           created_at,
           updated_at,
+          tracking_progress_label,
+          assigned_driver_id,
           parcel_draft_items (
             id,
             item_type,

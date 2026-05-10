@@ -12,6 +12,7 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
 
   try {
     response = await fetch(`${runtimeConfig.apiBaseUrl}${path}`, {
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         'Bypass-Tunnel-Reminder': 'any',
@@ -70,6 +71,12 @@ export const authApi = {
       body: JSON.stringify({
         email: input.email.trim().toLowerCase(),
       }),
+    });
+  },
+  
+  logout(): Promise<{ message: string }> {
+    return request<{ message: string }>('/auth/logout', {
+      method: 'POST',
     });
   },
 };

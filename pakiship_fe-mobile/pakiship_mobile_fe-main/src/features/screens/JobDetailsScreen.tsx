@@ -1,7 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Image,
   Linking,
@@ -13,8 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { jobs, DriverJob } from '@features/services/driverData';
-import type { RootStackParamList } from '@navigation/types';
+import { apiRequest } from '../services/api';
 
 const palette = {
   appBg: '#EDF6F5',
@@ -29,7 +28,7 @@ const palette = {
   danger: '#FF6464',
 };
 
-const motorMascotImage = require('../../assets/mascot-send-parcel.png');
+const motorMascotImage = require('../../assets/images/logo.png'); // Fallback to logo if mascot missing
 
 type Nav = NativeStackNavigationProp<RootStackParamList, 'JobDetails'>;
 
@@ -37,9 +36,73 @@ export default function JobDetailsScreen() {
   const navigation = useNavigation<Nav>();
   const route = useRoute();
   const params = route.params as RootStackParamList['JobDetails'];
-  const job = jobs.find((item: DriverJob) => item.id === params.id);
+  
+  const [job, setJob] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
   const [showCallModal, setShowCallModal] = useState(false);
   const [showAcceptModal, setShowAcceptModal] = useState(false);
+
+  const [distanceInfo, setDistanceInfo] = useState<any>(null);
+
+  const fetchDistance = async (jobId: string) => {
+    try {
+      // Mocking driver location for now, in real app use Expo Location
+      const mockLat = 14.5547;
+      const mockLng = 121.0244;
+      
+      const res = await apiRequest(`/pakiship/mobile/driver/jobs/${jobId}/distance?lat=${mockLat}&lng=${mockLng}`);
+      setDistanceInfo(res);
+    } catch (error) {
+      console.error('Failed to fetch distance info:', error);
+    }
+  };
+
+  const fetchJobDetail = async () => {
+    try {
+      setLoading(true);
+      const res = await apiRequest(`/pakiship/mobile/driver/jobs/${params.id}`);
+      
+      // Adapt API response to UI model
+      const mappedJob = {
+        id: params.id,
+        tag: res.jobNumber,
+        status: res.status,
+        pickup: res.pickup,
+        dropoff: res.dropoff,
+        distance: res.distance,
+        earnings: res.earnings,
+        customer: res.customerName || 'Customer',
+        customerPhone: res.customerPhone || '',
+        eta: res.timeLimit || 'TBD',
+        packageDescription: res.packageDescription || 'Standard Parcel',
+        specialInstructions: res.specialInstructions || 'None',
+        size: res.packageSize || 'Medium',
+      };
+      setJob(mappedJob);
+      
+      if (mappedJob.status !== 'completed') {
+        fetchDistance(params.id);
+      }
+    } catch (error) {
+      console.error('Failed to fetch job detail:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchJobDetail();
+  }, [params.id]);
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.screen}>
+          <Text style={{ textAlign: 'center', marginTop: 20 }}>Loading Job Details...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   if (!job) {
     return (
@@ -60,8 +123,9 @@ export default function JobDetailsScreen() {
     );
   }
 
-  const currentStep = job.status === 'available' ? 1 : job.status === 'in-progress' ? 2 : 3;
-  const destination = job.status === 'available' ? job.pickup : job.dropoff;
+  const status = job.status?.toLowerCase() || '';
+  const currentStep = status === 'available' ? 1 : status === 'in-progress' ? 2 : 3;
+  const destination = status === 'available' ? job.pickup : job.dropoff;
 
   const openMaps = async () => {
     const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(destination)}`;
@@ -74,6 +138,17 @@ export default function JobDetailsScreen() {
     }
 
     await Linking.openURL(`tel:${job.customerPhone}`);
+  };
+
+  const handleAcceptJob = async () => {
+    try {
+      // Real API call to accept the job
+      await apiRequest(`/pakiship/mobile/driver/jobs/${job.id}/accept`, { method: 'POST' });
+      setShowAcceptModal(false);
+      fetchJobDetail(); // Refresh to show in-progress state
+    } catch (error) {
+      console.error('Failed to accept job:', error);
+    }
   };
 
   return (
@@ -98,10 +173,7 @@ export default function JobDetailsScreen() {
             earnings={job.earnings}
             distance={job.distance}
             onCancel={() => setShowAcceptModal(false)}
-            onConfirm={() => {
-              setShowAcceptModal(false);
-              navigation.goBack();
-            }}
+            onConfirm={handleAcceptJob}
           />
         ) : null}
 
@@ -158,8 +230,12 @@ export default function JobDetailsScreen() {
               <View style={styles.mapEtaBubble}>
                 <MaterialCommunityIcons name="navigation-variant-outline" size={15} color={palette.primary} />
                 <View>
-                  <Text style={styles.mapEtaLabel}>ETA TO PICKUP</Text>
-                  <Text style={styles.mapEtaValue}>~ 8 mins</Text>
+                  <Text style={styles.mapEtaLabel}>
+                    {job.status === 'available' ? 'ETA TO PICKUP' : 'ETA TO DESTINATION'}
+                  </Text>
+                  <Text style={styles.mapEtaValue}>
+                    {distanceInfo ? `~ ${distanceInfo.duration} (${distanceInfo.distance})` : 'Calculating...'}
+                  </Text>
                 </View>
               </View>
 
@@ -280,7 +356,7 @@ export default function JobDetailsScreen() {
             ) : null}
           </View>
 
-          {job.status === 'available' ? (
+          {status === 'available' ? (
             <View style={styles.actionSection}>
               <Pressable style={styles.backActionButton} onPress={() => navigation.goBack()}>
                 <Text style={styles.backActionText}>Go Back</Text>
@@ -292,20 +368,23 @@ export default function JobDetailsScreen() {
             </View>
           ) : null}
 
-          {job.status === 'in-progress' ? (
+          {status === 'in-progress' ? (
             <View style={styles.actionSection}>
               <Pressable style={styles.secondaryActionButton} onPress={() => setShowCallModal(true)}>
                 <MaterialCommunityIcons name="phone-outline" size={18} color={palette.primary} />
                 <Text style={styles.secondaryActionText}>Call Customer</Text>
               </Pressable>
-              <Pressable style={styles.primaryActionButton}>
+              <Pressable 
+                style={styles.primaryActionButton}
+                onPress={() => navigation.navigate('UpdateStatus', { id: job.id })}
+              >
                 <MaterialCommunityIcons name="refresh" size={18} color={palette.card} />
                 <Text style={styles.primaryActionText}>Update Parcel Status</Text>
               </Pressable>
             </View>
           ) : null}
 
-          {job.status === 'completed' ? (
+          {status === 'completed' ? (
             <View style={styles.actionSection}>
               <Pressable style={styles.completedActionButton} onPress={() => navigation.goBack()}>
                 <Text style={styles.primaryActionText}>Back to Dashboard</Text>

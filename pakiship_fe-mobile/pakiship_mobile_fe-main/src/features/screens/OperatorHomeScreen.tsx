@@ -1,7 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useMemo, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
   Image,
   Modal,
@@ -15,6 +15,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthSession } from '../context/AuthSessionContext';
 import type { RootStackParamList } from '../../lib/navigation/types';
+import { apiRequest } from '../services/api';
+import { authApi } from '../services/authApi';
 
 type TabType = 'home' | 'parcels' | 'analytics';
 
@@ -58,31 +60,59 @@ export default function OperatorHomeScreen() {
   const { currentUser, clearCurrentUser } = useAuthSession();
   const [activeTab, setActiveTab] = useState<TabType>('home');
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [hubSummary, setHubSummary] = useState<any>(null);
 
-  const [pendingParcels, setPendingParcels] = useState<DropoffParcel[]>([
-    { id: 'p1', trackingNumber: 'PKS-2026-001241', sender: 'GlobalShop PH', recipient: 'Maria Santos', expectedArrival: '2:30 PM', status: 'pending', packageSize: 'Medium', origin: 'Makati City' },
-    { id: 'p2', trackingNumber: 'PKS-2026-001242', sender: 'Juan Dela Cruz', recipient: 'Pedro Garcia', expectedArrival: '3:00 PM', status: 'pending', packageSize: 'Small', origin: 'Quezon City' },
-  ]);
-  const [receivedParcels, setReceivedParcels] = useState<DropoffParcel[]>([
-    { id: 'r1', trackingNumber: 'PKS-2026-001230', sender: 'GlobalShop PH', recipient: 'Lisa Torres', expectedArrival: '9:00 AM', receivedAt: '9:12 AM', status: 'received', packageSize: 'Small', origin: 'Makati City' },
-  ]);
+  const [pendingParcels, setPendingParcels] = useState<DropoffParcel[]>([]);
+  const [receivedParcels, setReceivedParcels] = useState<DropoffParcel[]>([]);
 
-  const userName = useMemo(() => currentUser?.fullName?.trim() || 'Operator', [currentUser]);
-  const hubName = 'BGC Central Hub';
-
-  const handleLogout = () => {
-    clearCurrentUser();
-    navigation.reset({
-      index: 0,
-      routes: [{ name: 'Login' }],
-    });
+  const fetchDashboard = async () => {
+    try {
+      setLoading(true);
+      const [summaryRes, parcelsRes] = await Promise.all([
+        apiRequest('/pakiship/mobile/operator/hub-summary'),
+        apiRequest('/pakiship/mobile/operator/pending-parcels'),
+      ]);
+      setHubSummary(summaryRes);
+      setPendingParcels(parcelsRes.parcels);
+    } catch (error) {
+      console.error('Failed to fetch operator dashboard:', error);
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleReceiveParcel = (parcel: DropoffParcel) => {
-    const timeStr = new Date().toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' });
-    const updated: DropoffParcel = { ...parcel, status: 'received', receivedAt: timeStr };
-    setPendingParcels((prev) => prev.filter((p) => p.id !== parcel.id));
-    setReceivedParcels((prev) => [updated, ...prev]);
+  useEffect(() => {
+    fetchDashboard();
+  }, []);
+
+  const userName = useMemo(() => currentUser?.fullName?.trim() || 'Operator', [currentUser]);
+  const hubName = hubSummary?.hubName || 'Loading Hub...';
+
+  const handleLogout = async () => {
+    try {
+      await authApi.logout();
+    } catch (e) {
+      console.log('Logout failed:', e);
+    } finally {
+      clearCurrentUser();
+      navigation.reset({
+        index: 0,
+        routes: [{ name: 'Login' }],
+      });
+    }
+  };
+
+  const handleReceiveParcel = async (parcel: DropoffParcel) => {
+    try {
+      await apiRequest(`/pakiship/mobile/operator/receive/${parcel.id}`, { method: 'POST' });
+      const timeStr = new Date().toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' });
+      const updated: DropoffParcel = { ...parcel, status: 'received', receivedAt: timeStr };
+      setPendingParcels((prev) => prev.filter((p) => p.id !== parcel.id));
+      setReceivedParcels((prev) => [updated, ...prev]);
+    } catch (error) {
+      console.error('Failed to receive parcel:', error);
+    }
   };
 
   return (
@@ -103,6 +133,7 @@ export default function OperatorHomeScreen() {
               userName={userName}
               hubName={hubName}
               navigation={navigation}
+              capacity={hubSummary?.capacity || 0}
             />
           )}
 
@@ -114,7 +145,7 @@ export default function OperatorHomeScreen() {
             />
           )}
 
-          {activeTab === 'analytics' && <AnalyticsView />}
+          {activeTab === 'analytics' && <AnalyticsView summary={hubSummary} />}
         </ScrollView>
 
         <BottomNav current={activeTab} onChange={setActiveTab} />
@@ -129,7 +160,7 @@ export default function OperatorHomeScreen() {
   );
 }
 
-function HomeView({ userName, hubName, navigation }: any) {
+function HomeView({ userName, hubName, navigation, capacity }: any) {
   return (
     <View style={styles.viewWrap}>
       <View style={styles.welcomeCard}>
@@ -172,15 +203,15 @@ function HomeView({ userName, hubName, navigation }: any) {
       <View style={styles.capacityCard}>
         <View style={styles.capacityHeader}>
           <Text style={styles.capacityTitle}>Storage Capacity</Text>
-          <Text style={styles.capacityPercent}>72% Full</Text>
+          <Text style={styles.capacityPercent}>{capacity}% Full</Text>
         </View>
         <View style={styles.progressBarBg}>
-          <View style={[styles.progressBarFill, { width: '72%' }]} />
+          <View style={[styles.progressBarFill, { width: `${capacity}%` }]} />
         </View>
         <View style={styles.capacityFootnoteWrap}>
           <MaterialCommunityIcons name="information-outline" size={14} color={palette.warning} />
           <Text style={styles.capacityFootnote}>
-            Section B is nearing full capacity. Consider reorganization.
+            {capacity > 70 ? "Section B is nearing full capacity." : "Capacity is optimal."}
           </Text>
         </View>
       </View>
@@ -247,14 +278,14 @@ function ParcelsView({ pending, received, onReceive }: { pending: DropoffParcel[
   );
 }
 
-function AnalyticsView() {
+function AnalyticsView({ summary }: any) {
   return (
     <View style={styles.viewWrap}>
       <Text style={styles.sectionLabel}>FACILITY ANALYTICS</Text>
       
       <View style={styles.earningsCard}>
         <Text style={styles.earningsLabel}>TOTAL FACILITY EARNINGS</Text>
-        <Text style={styles.earningsValue}>₱3,240.00</Text>
+        <Text style={styles.earningsValue}>₱{summary?.totalEarnings?.toLocaleString() || '0.00'}</Text>
         <View style={styles.earningsGrowth}>
           <MaterialCommunityIcons name="trending-up" size={16} color="#34D399" />
           <Text style={styles.growthText}>+12.5% vs last week</Text>
@@ -266,7 +297,7 @@ function AnalyticsView() {
           <View style={[styles.statIconWrap, { backgroundColor: palette.infoSoft }]}>
             <MaterialCommunityIcons name="arrow-down-left" size={20} color={palette.info} />
           </View>
-          <Text style={styles.statValue}>24</Text>
+          <Text style={styles.statValue}>{summary?.pendingCount || 0}</Text>
           <Text style={styles.statLabel}>INCOMING PARCELS</Text>
         </View>
 
@@ -274,7 +305,7 @@ function AnalyticsView() {
           <View style={[styles.statIconWrap, { backgroundColor: palette.successSoft }]}>
             <MaterialCommunityIcons name="arrow-up-right" size={20} color={palette.success} />
           </View>
-          <Text style={styles.statValue}>31</Text>
+          <Text style={styles.statValue}>{summary?.receivedToday || 0}</Text>
           <Text style={styles.statLabel}>PICKED UP PARCELS</Text>
         </View>
       </View>
@@ -800,25 +831,19 @@ const styles = StyleSheet.create({
   },
   modalCard: {
     width: '100%',
-    maxWidth: 320,
     backgroundColor: palette.card,
-    borderRadius: 28,
-    padding: 24,
+    borderRadius: 32,
+    padding: 28,
     alignItems: 'center',
-    shadowColor: '#182D2A',
-    shadowOpacity: 0.22,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 12 },
-    elevation: 10,
   },
   logoutIconWrap: {
     width: 64,
     height: 64,
-    borderRadius: 32,
+    borderRadius: 22,
     backgroundColor: palette.dangerSoft,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
+    marginBottom: 20,
   },
   modalTitle: {
     color: palette.text,
@@ -827,20 +852,19 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   modalBody: {
-    color: '#6B7A77',
-    fontSize: 13,
+    color: palette.subtext,
+    fontSize: 14,
     textAlign: 'center',
-    lineHeight: 18,
-    marginBottom: 24,
+    lineHeight: 20,
+    marginBottom: 28,
   },
   modalActions: {
     width: '100%',
-    gap: 10,
+    gap: 12,
   },
   confirmButton: {
-    width: '100%',
     backgroundColor: palette.danger,
-    borderRadius: 14,
+    borderRadius: 16,
     paddingVertical: 14,
     alignItems: 'center',
   },
@@ -850,49 +874,47 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   cancelButton: {
-    width: '100%',
-    backgroundColor: '#EFF7F6',
-    borderRadius: 14,
-    paddingVertical: 14,
+    paddingVertical: 12,
     alignItems: 'center',
   },
   cancelText: {
     color: palette.subtext,
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   bottomNav: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
     backgroundColor: palette.card,
+    paddingBottom: 24,
+    paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#EBF4F3',
-    paddingTop: 10,
-    paddingBottom: 14,
+    borderTopColor: '#E9F5F3',
   },
   navButton: {
+    flex: 1,
     alignItems: 'center',
-    gap: 4,
-    minWidth: 78,
   },
   navIconWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: 16,
+    width: 42,
+    height: 42,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    marginBottom: 4,
   },
   navIconWrapActive: {
     backgroundColor: palette.primarySoft,
   },
   navLabel: {
-    color: '#AFBEC0',
-    fontWeight: '800',
     fontSize: 9,
-    letterSpacing: 1,
+    fontWeight: '800',
+    color: '#C1CBD8',
+    letterSpacing: 0.5,
   },
   navLabelActive: {
     color: palette.primary,
+  },
+  viewWrap: {
+    flex: 1,
   },
 });

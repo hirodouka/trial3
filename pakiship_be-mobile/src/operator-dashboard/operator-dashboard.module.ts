@@ -3,11 +3,13 @@ import { CustomerNotificationsModule } from "../customer-notifications/customer-
 import { ParcelDraftsRepository } from "../parcel-drafts/parcel-drafts.repository";
 import { SupabaseModule } from "../supabase/supabase.module";
 import { OperatorDashboardController } from "./operator-dashboard.controller";
+import { OperatorMobileController } from "./operator-mobile.controller";
 import { OperatorDashboardService } from "./operator-dashboard.service";
+import { ParcelDraftsModule } from "../parcel-drafts/parcel-drafts.module";
 
 @Module({
-  imports: [SupabaseModule, CustomerNotificationsModule],
-  controllers: [OperatorDashboardController],
-  providers: [OperatorDashboardService, ParcelDraftsRepository],
+  imports: [SupabaseModule, CustomerNotificationsModule, ParcelDraftsModule],
+  controllers: [OperatorDashboardController, OperatorMobileController],
+  providers: [OperatorDashboardService],
 })
 export class OperatorDashboardModule {}

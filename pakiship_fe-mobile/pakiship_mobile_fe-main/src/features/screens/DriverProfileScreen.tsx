@@ -21,8 +21,11 @@ import {
   Navigation, Upload, FileText, X, Pencil, Calendar,
   Building2, FileBadge, Map, AlertTriangle
 } from 'lucide-react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthSession } from '../context/AuthSessionContext';
+import { authApi } from '../services/authApi';
+import { LogOut } from 'lucide-react-native';
+import { LogoutModal } from '../shared/components/LogoutModal';
 
 type TabType = 'profile' | 'vehicle' | 'preferences';
 
@@ -44,57 +47,68 @@ type ToggleItemProps = {
 // Mock/Stub for image compression and storage
 const compressImage = async (uri: string) => uri;
 
+import { apiRequest } from '../services/api';
+
 export default function DriverProfileScreen() {
   const navigation = useNavigation<any>();
   const { currentUser } = useAuthSession();
   
   const [activeTab, setActiveTab] = useState<TabType>('profile');
   const [isEditing, setIsEditing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
-  const [show2FAModal, setShow2FAModal] = useState(false);
-  const [showPass, setShowPass] = useState({ current: false, new: false });
-
-  // State for Document Delete Confirmation
-  const [deleteConfirm, setDeleteConfirm] = useState<{
-    show: boolean;
-    key: 'license' | 'permit' | 'selfie' | null;
-    label: string;
-  }>({
-    show: false,
-    key: null,
-    label: ''
-  });
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const insets = useSafeAreaInsets();
   
   const [profilePicture, setProfilePicture] = useState<string | null>(null);
 
   const [formData, setFormData] = useState({
-    name: 'Juan Dela Cruz',
-    email: 'juandelacruz@pakiship.com',
-    phone: '09124875532',
-    address: 'Espana Blvd., Sampaloc Manila',
-    birthdate: '2005-06-01',
+    name: '',
+    email: '',
+    phone: '',
+    address: '',
+    birthdate: '',
   });
+
+  const [vehicleData, setVehicleData] = useState({
+    vehicleType: 'Motorcycle',
+    plateNumber: '',
+    licenseNumber: '',
+    driverId: '',
+  });
+
+  const fetchProfile = async () => {
+    try {
+      setLoading(true);
+      const res = await apiRequest('/pakiship/mobile/driver/profile');
+      const [y, m, d] = (res.dob || '').split('-');
+      const displayDob = m && d && y ? `${m}/${d}/${y}` : res.dob;
+
+      setFormData({
+        name: res.fullName,
+        email: res.email,
+        phone: res.phone,
+        address: res.address,
+        birthdate: displayDob,
+      });
+      setProfilePicture(res.profilePicture);
+      setVehicleData({
+        vehicleType: 'Motorcycle',
+        plateNumber: res.plateNumber || 'N/A',
+        licenseNumber: res.licenseNumber || 'N/A',
+        driverId: (res.id || '').slice(0, 8).toUpperCase(),
+      });
+    } catch (error) {
+      console.error('Failed to fetch profile:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    setFormData((previous) => ({
-      ...previous,
-      name: currentUser?.fullName?.trim() || previous.name,
-      email: currentUser?.email?.trim().toLowerCase() || previous.email,
-    }));
-  }, [currentUser]);
-
-  const [businessDocs, setBusinessDocs] = useState({
-    license: { url: 'verified', type: 'image/png' },
-    permit: { url: 'verified', type: 'image/png' },
-    selfie: { url: 'verified', type: 'image/png' }
-  });
-
-  const vehicleData = {
-    vehicleType: 'Motorcycle',
-    plateNumber: 'ABC-1234',
-    licenseNumber: 'N03-12-345678',
-    driverId: 'DRV-2026-0042',
-  };
+    fetchProfile();
+  }, []);
 
   const [preferences, setPreferences] = useState({
     jobNotifications: true,
@@ -104,15 +118,32 @@ export default function DriverProfileScreen() {
     twoFactor: false,
   });
 
-  const [passwordData, setPasswordData] = useState({ current: '', new: '' });
-
-  const handleSave = () => {
-    setIsEditing(false);
-    Alert.alert("Success", "Profile updated successfully!");
-    navigation.goBack();
+  const handleSave = async () => {
+    try {
+      setSaving(true);
+      await apiRequest('/pakiship/mobile/driver/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          fullName: formData.name,
+          email: formData.email,
+          phone: formData.phone,
+          address: formData.address,
+          dob: formData.birthdate,
+        }),
+      });
+      setIsEditing(false);
+      Alert.alert("Success", "Profile updated successfully!");
+    } catch (error) {
+      console.error('Failed to save profile:', error);
+      Alert.alert("Error", "Failed to save profile changes.");
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const pickImage = async (type: 'profile' | 'doc', docKey?: keyof typeof businessDocs) => {
+  if (loading) return null;
+
+  const pickImage = async (type: 'profile' | 'doc', docKey?: any) => {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsEditing: true,
@@ -128,12 +159,26 @@ export default function DriverProfileScreen() {
 
       const uri = asset.uri;
       if (type === 'profile') {
-        setProfilePicture(uri);
-      } else if (docKey) {
-        setBusinessDocs(prev => ({
-          ...prev,
-          [docKey]: { url: uri, type: 'image' }
-        }));
+        try {
+          const avatarData = new FormData();
+          avatarData.append('file', {
+            uri: asset.uri,
+            name: asset.fileName || 'avatar.jpg',
+            type: asset.mimeType || 'image/jpeg',
+          } as any);
+
+          const res = await apiRequest('/pakiship/mobile/driver/profile/upload-avatar', {
+            method: 'POST',
+            body: avatarData,
+          });
+
+          if (res.profilePicture) {
+            setProfilePicture(res.profilePicture);
+          }
+        } catch (error) {
+          console.error('Avatar upload failed:', error);
+          Alert.alert("Error", "Failed to upload profile picture.");
+        }
       }
     }
   };
@@ -212,7 +257,7 @@ export default function DriverProfileScreen() {
             <FormInput label="Phone Number" value={formData.phone} icon={<Phone />} readOnly={!isEditing} />
             <FormInput label="Primary Address" value={formData.address} icon={<MapPin />} readOnly={!isEditing} />
 
-            <View className="pt-4 mt-2 border-t border-gray-50">
+             <View className="pt-4 mt-2 border-t border-gray-50">
                <TouchableOpacity 
                  onPress={() => setShowPasswordModal(true)}
                  className="flex-row items-center justify-between py-2"
@@ -222,6 +267,20 @@ export default function DriverProfileScreen() {
                    <Text className="font-bold text-[#041614]">Password & Security</Text>
                  </View>
                  <ArrowRight size={16} className="text-gray-300" />
+               </TouchableOpacity>
+            </View>
+
+            {/* Logout Button */}
+            <View className="pt-4 border-t border-gray-50">
+               <TouchableOpacity 
+                 onPress={() => setShowLogoutModal(true)}
+                 className="flex-row items-center justify-between py-2"
+               >
+                 <View className="flex-row items-center gap-3">
+                   <View className="p-2 bg-red-50 rounded-lg"><LogOut size={18} className="text-red-500" /></View>
+                   <Text className="font-bold text-red-500">Log Out of Account</Text>
+                 </View>
+                 <ArrowRight size={16} className="text-gray-200" />
                </TouchableOpacity>
             </View>
           </View>
@@ -277,19 +336,54 @@ export default function DriverProfileScreen() {
         <View className="h-20" />
       </ScrollView>
 
-      {/* Save Button */}
-      {isEditing && (
-        <View className="absolute bottom-6 left-6 right-6">
-          <TouchableOpacity 
-            onPress={handleSave}
-            className="bg-[#39B5A8] py-4 rounded-2xl items-center shadow-lg shadow-[#39B5A8]/30"
-          >
-            <Text className="text-white font-black uppercase tracking-widest text-sm">Save Changes</Text>
-          </TouchableOpacity>
+      {/* Fixed Bottom Action Bar */}
+      <View 
+        className="absolute bottom-0 left-0 right-0 bg-white border-t border-[#39B5A8]/10 px-6 pt-4 pb-8 flex-row items-center"
+        style={{ paddingBottom: Math.max(insets.bottom, 16) }}
+      >
+        <View className="flex-1 mr-2">
+          <View className="flex-row items-center gap-1.5 mb-0.5">
+            <ShieldCheck size={14} className="text-[#39B5A8]" />
+            <Text className="text-[9px] font-black text-[#39B5A8] uppercase tracking-widest">2FA Security</Text>
+          </View>
+          <View className="flex-row items-center">
+            <Text className="text-[11px] font-bold text-[#041614] flex-1 mr-2" numberOfLines={1}>Account Protection</Text>
+            <Switch 
+              trackColor={{ false: '#e4e4e7', true: '#39B5A8' }}
+              thumbColor={Platform.OS === 'ios' ? undefined : '#ffffff'}
+              value={preferences.twoFactor} 
+              onValueChange={(val) => setPreferences((p) => ({...p, twoFactor: val}))} 
+              style={{ transform: [{ scaleX: 0.8 }, { scaleY: 0.8 }] }}
+            />
+          </View>
         </View>
-      )}
+
+        <TouchableOpacity 
+          onPress={handleSave}
+          disabled={saving}
+          className={`bg-[#39B5A8] px-10 py-3.5 rounded-2xl items-center shadow-lg shadow-[#39B5A8]/30 ${saving ? 'opacity-50' : ''}`}
+        >
+          <Text className="text-white font-black uppercase tracking-widest text-[11px]">
+            {saving ? 'Saving...' : 'Save All'}
+          </Text>
+        </TouchableOpacity>
+      </View>
 
       {/* Security Modal */}
+      <LogoutModal 
+        visible={showLogoutModal}
+        onClose={() => setShowLogoutModal(false)}
+        onConfirm={async () => {
+          try {
+            await authApi.logout();
+          } catch (e) {
+            console.log('Logout failed:', e);
+          } finally {
+            setShowLogoutModal(false);
+            navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+          }
+        }}
+      />
       <Modal transparent visible={showPasswordModal} animationType="slide">
         <View className="flex-1 bg-black/60 justify-end">
           <View className="bg-white rounded-t-[40px] p-8 pb-12">

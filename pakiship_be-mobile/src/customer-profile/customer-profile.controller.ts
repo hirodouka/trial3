@@ -4,6 +4,7 @@ import {
   Get,
   Patch,
   Post,
+  Query,
   Req,
   UploadedFile,
   UseGuards,
@@ -19,10 +20,12 @@ function getSessionUser(request: Request) {
   return (request as Request & { user: SessionPayload }).user;
 }
 
-@Controller("customer/profile")
+@Controller("pakiship/mobile/customer/profile")
 @UseGuards(SessionAuthGuard)
 export class CustomerProfileController {
-  constructor(private readonly customerProfileService: CustomerProfileService) {}
+  constructor(private readonly customerProfileService: CustomerProfileService) {
+    console.log('CustomerProfileController initialized');
+  }
 
   @Get()
   getProfile(@Req() request: Request) {
@@ -113,5 +116,15 @@ export class CustomerProfileController {
       getSessionUser(request),
       String(body.code ?? ""),
     );
+  }
+
+  @Get("maps/autocomplete")
+  googleMapsAutocomplete(@Query("query") query: string) {
+    return this.customerProfileService.googleMapsAutocomplete(query);
+  }
+
+  @Get("maps/details")
+  googleMapsDetails(@Query("placeId") placeId: string) {
+    return this.customerProfileService.googleMapsDetails(placeId);
   }
 }

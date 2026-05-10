@@ -541,7 +541,10 @@ export class OperatorDashboardService {
   }
 
   async getParcels(session: SessionPayload) {
-    const hubId = await this.requireActiveHubId(session);
+    const hubId = await this.findActiveHubId(session.userId);
+    if (!hubId) {
+      return { parcels: [], meta: { hubId: null } };
+    }
     const rows = await this.listHubParcelRows(hubId);
 
     return {
@@ -553,7 +556,10 @@ export class OperatorDashboardService {
   }
 
   async getReports(session: SessionPayload) {
-    const hubId = await this.requireActiveHubId(session);
+    const hubId = await this.findActiveHubId(session.userId);
+    if (!hubId) {
+      return { reports: [], meta: { hubId: null } };
+    }
     const rows = await this.listHubParcelRows(hubId);
 
     return {

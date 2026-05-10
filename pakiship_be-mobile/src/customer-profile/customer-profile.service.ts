@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import type { SessionPayload } from "../common/session/session.types";
 import { CustomerNotificationsService } from "../customer-notifications/customer-notifications.service";
 import { SupabaseService } from "../supabase/supabase.service";
+import { GoogleMapsService } from "../google-maps/google-maps.service";
 import {
   buildOtpAuthUri,
   generateTwoFactorSecret,
@@ -181,6 +182,7 @@ export class CustomerProfileService {
   constructor(
     private readonly supabaseService: SupabaseService,
     private readonly customerNotificationsService: CustomerNotificationsService,
+    private readonly googleMapsService: GoogleMapsService,
   ) {}
 
   private async ensureStorageBucket(bucketName: string, isPublic = true) {
@@ -836,5 +838,13 @@ export class CustomerProfileService {
       title,
       description,
     );
+  }
+
+  async googleMapsAutocomplete(query: string) {
+    return this.googleMapsService.getAutocomplete(query);
+  }
+
+  async googleMapsDetails(placeId: string) {
+    return this.googleMapsService.getPlaceDetails(placeId);
   }
 }

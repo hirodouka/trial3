@@ -13,6 +13,8 @@ import { SettingsModule } from "./settings/settings.module";
 import { SupabaseModule } from "./supabase/supabase.module";
 import { OperatorDashboardModule } from "./operator-dashboard/operator-dashboard.module";
 
+import { GoogleMapsModule } from "./google-maps/google-maps.module";
+
 @Module({
   imports: [
     SupabaseModule,
@@ -28,6 +30,7 @@ import { OperatorDashboardModule } from "./operator-dashboard/operator-dashboard
     OperatorDashboardModule,
     ProfileModule,
     SettingsModule,
+    GoogleMapsModule,
   ],
 })
 export class AppModule {}

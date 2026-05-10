@@ -32,6 +32,22 @@ export class ParcelDraftsController {
     );
   }
 
+  @Post("get-route")
+  getRoute(@Req() request: Request, @Body() body: Record<string, unknown>) {
+    return this.parcelDraftsService.getRoute(
+      getSessionUser(request),
+      body,
+    );
+  }
+
+  @Post("reverse-geocode")
+  reverseGeocode(@Req() request: Request, @Body() body: Record<string, unknown>) {
+    return this.parcelDraftsService.reverseGeocode(
+      getSessionUser(request),
+      body,
+    );
+  }
+
   @Get("hubs")
   getAvailableHubs(@Req() request: Request) {
     return this.parcelDraftsService.getAvailableHubs(getSessionUser(request));

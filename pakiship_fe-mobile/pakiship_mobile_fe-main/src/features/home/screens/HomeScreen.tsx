@@ -1,25 +1,35 @@
-import React, { useState, useRef, forwardRef } from 'react';
+import React, { useState, useRef, useEffect, forwardRef } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { View, Text, Image, ScrollView, TouchableOpacity, StyleSheet, Modal, Pressable } from 'react-native';
 import { Package, HelpCircle, Bell, User, LogOut, Clock, ArrowRight, ChevronRight, Circle } from 'lucide-react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import TutorialModal from '../components/TutorialModal';
-import NotificationModal from '../components/NotificationModal';
+import TutorialModal from '@/features/home/components/TutorialModal';
+import OnboardingModal from '@/features/home/components/OnboardingModal';
+import NotificationModal from '@/features/home/components/NotificationModal';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { apiRequest } from '@/features/services/api';
+import { authApi } from '@/features/services/authApi';
+import { LogoutModal } from '@/features/shared/components/LogoutModal';
 
-const logoImg = require('../../assets/logo.png');
-const sendParcelIcon = { uri: "https://i.imgur.com/a6gHhtu.png" };
-const trackPackageIcon = { uri: "https://i.imgur.com/HHNarFY.png" };
-const historyIcon = { uri: "https://i.imgur.com/4Xgmx8D.png" };
-const rateReviewIcon = { uri: "https://i.imgur.com/pvzfoIz.png" };
+const logoImg = require('../../../assets/logo.png');
+const sendParcelIcon = require('../../../assets/images/Pakiship Send Parcel.png');
+const trackPackageIcon = require('../../../assets/images/Pakiship Track.png');
+const historyIcon = require('../../../assets/images/Pakiship History.png');
+const rateReviewIcon = require('../../../assets/mascot-rate.png');
 
-export default function CustomerHomeScreen() {
+export default function App() {
   const navigation = useNavigation<any>();
   const insets = useSafeAreaInsets();
   
+  const [showOnboarding, setShowOnboarding] = useState(false);
   const [showTutorial, setShowTutorial] = useState(false);
   const [tutorialStep, setTutorialStep] = useState(0);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [deliveriesData, setDeliveriesData] = useState<any[]>([]);
 
   const scrollViewRef = useRef<ScrollView>(null);
   const actionCardsRef = useRef<View>(null);
@@ -31,14 +41,93 @@ export default function CustomerHomeScreen() {
   const guideButtonRef = useRef<View>(null);
   const rootRef = useRef<View>(null);
 
-  const handleCloseTutorial = () => {
+  const fetchData = async () => {
+    try {
+      setLoading(true);
+      const [deliveriesRes, notificationsRes] = await Promise.all([
+        apiRequest('/pakiship/mobile/customer/active-deliveries').catch(() => ({ deliveries: [] })),
+        apiRequest('/pakiship/mobile/customer/notifications').catch(() => ({ notifications: [] })),
+      ]);
+
+      const mapped = (deliveriesRes.deliveries || []).map((d: any) => ({
+        id: d.trackingNumber,
+        location: d.to,
+        time: d.timeLabel || d.duration || 'Calculating...',
+        status: d.status || 'In Transit',
+        statusColor: d.isLive ? '#54A0CC' : '#64748b',
+        statusBg: d.isLive ? 'rgba(84, 160, 204, 0.1)' : 'rgba(100, 116, 139, 0.1)',
+      }));
+      setDeliveriesData(mapped);
+
+      const unread = (notificationsRes.notifications || []).filter((n: any) => !n.isRead).length;
+      setUnreadCount(unread);
+    } catch (error) {
+      console.error('Failed to fetch customer data:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchData();
+    checkFirstLaunch();
+  }, []);
+
+  const checkFirstLaunch = async () => {
+    try {
+      const hasSeenOnboarding = await AsyncStorage.getItem('pakiship_onboarding_done');
+      const hasSeenTutorial = await AsyncStorage.getItem('pakiship_tutorial_done');
+      
+      if (!hasSeenOnboarding) {
+        setShowOnboarding(true);
+      } else if (!hasSeenTutorial) {
+        setTutorialStep(0);
+        setShowTutorial(true);
+      }
+    } catch (e) {
+      console.log('Failed to check onboarding status:', e);
+    }
+  };
+
+  const handleCompleteOnboarding = async () => {
+    try {
+      await AsyncStorage.setItem('pakiship_onboarding_done', 'true');
+      setShowOnboarding(false);
+      // Automatically start spotlight tutorial after onboarding
+      setTimeout(() => {
+        setTutorialStep(0);
+        setShowTutorial(true);
+      }, 500);
+    } catch (e) {
+      setShowOnboarding(false);
+    }
+  };
+
+  const handleCloseTutorial = async () => {
     setShowTutorial(false);
-    setTutorialStep(0);
+    await AsyncStorage.setItem('pakiship_tutorial_done', 'true');
+  };
+
+  const handleLogout = async () => {
+    try {
+      await authApi.logout();
+    } catch (error) {
+      console.log('Logout failed:', error);
+    } finally {
+      navigation.reset({
+        index: 0,
+        routes: [{ name: 'Login' }],
+      });
+    }
   };
 
   return (
     <View style={styles.container} ref={rootRef} collapsable={false}>
       <StatusBar style="auto" />
+
+      {showOnboarding && (
+        <OnboardingModal onComplete={handleCompleteOnboarding} />
+      )}
 
       {showTutorial && (
         <Modal transparent animationType="fade" visible={true} statusBarTranslucent={true}>
@@ -67,9 +156,11 @@ export default function CustomerHomeScreen() {
         <View style={styles.headerActions}>
           <TouchableOpacity style={styles.iconBtn} onPress={() => setShowNotifications(true)}>
             <Bell size={20} color="#39B5A8" />
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>2</Text>
-            </View>
+            {unreadCount > 0 && (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>{unreadCount}</Text>
+              </View>
+            )}
           </TouchableOpacity>
 
           <View ref={guideButtonRef} collapsable={false}>
@@ -83,33 +174,42 @@ export default function CustomerHomeScreen() {
 
           <TouchableOpacity 
             style={styles.profileBtn} 
-            onPress={() => navigation.navigate('DriverProfile')}
+            onPress={() => navigation.navigate('EditProfile')}
           >
             <User size={20} color="#39B5A8" />
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.logoutBtn} onPress={() => navigation.navigate('Login')}>
+          <TouchableOpacity style={styles.logoutBtn} onPress={() => setShowLogoutModal(true)}>
             <LogOut size={20} color="#ef4444" />
           </TouchableOpacity>
         </View>
       </View>
+      
+      <LogoutModal 
+        visible={showLogoutModal}
+        onClose={() => setShowLogoutModal(false)}
+        onConfirm={handleLogout}
+      />
 
       <ScrollView 
         ref={scrollViewRef}
         style={styles.scrollContainer} 
         contentContainerStyle={styles.scrollContent}
       >
+        
+        {/* Navigation Section */}
         <Text style={styles.sectionHeader}>
           Navigation Menu
         </Text>
 
         <View style={styles.grid} ref={actionCardsRef} collapsable={false}>
-          <ActionCard ref={sendParcelRef} image={sendParcelIcon} title="Send Parcel" desc="Book a delivery" accentColor="rgba(253, 184, 51, 0.1)" onPress={() => {}} />
-          <ActionCard ref={trackPackageRef} image={trackPackageIcon} title="Track Package" desc="Live tracking" accentColor="rgba(84, 160, 204, 0.1)" onPress={() => {}} />
-          <ActionCard ref={historyRef} image={historyIcon} title="History" desc="Past deliveries" accentColor="rgba(57, 181, 168, 0.1)" onPress={() => {}} />
-          <ActionCard ref={rateReviewRef} image={rateReviewIcon} title="Rate & Review" desc="Give feedback" accentColor="rgba(166, 220, 214, 0.2)" onPress={() => {}} />
+          <ActionCard ref={sendParcelRef} image={sendParcelIcon} title="Send Parcel" desc="Book a delivery" accentColor="rgba(253, 184, 51, 0.1)" onPress={() => navigation.navigate('SendParcel')} />
+          <ActionCard ref={trackPackageRef} image={trackPackageIcon} title="Track Package" desc="Live tracking" accentColor="rgba(84, 160, 204, 0.1)" onPress={() => navigation.navigate('TrackPackage')} />
+          <ActionCard ref={historyRef} image={historyIcon} title="History" desc="Past deliveries" accentColor="rgba(57, 181, 168, 0.1)" onPress={() => navigation.navigate('History')} />
+          <ActionCard ref={rateReviewRef} image={rateReviewIcon} title="Rate & Review" desc="Give feedback" accentColor="rgba(166, 220, 214, 0.2)" onPress={() => navigation.navigate('RateReview')} />
         </View>
 
+        {/* Active Deliveries Section */}
         <View style={styles.deliveriesHeader} ref={activeDeliveriesRef} collapsable={false}>
           <View>
             <Text style={styles.deliveriesTitle}>
@@ -122,8 +222,19 @@ export default function CustomerHomeScreen() {
           </TouchableOpacity>
         </View>
 
-        <DeliveryItem id="PKS-2024-001" location="Makati City" time="15 mins away" status="In Transit" statusColor="#54A0CC" statusBg="rgba(84, 160, 204, 0.1)" />
-        <DeliveryItem id="PKS-2024-002" location="Quezon City" time="30 mins away" status="Out for Delivery" statusColor="#FDB833" statusBg="rgba(253, 184, 51, 0.1)" />
+        {deliveriesData.map((item) => (
+          <DeliveryItem key={item.id} {...item} />
+        ))}
+        
+        {deliveriesData.length === 0 && !loading && (
+          <View style={styles.emptyState}>
+            <Package size={48} color="#cbd5e1" strokeWidth={1.5} />
+            <Text style={styles.emptyText}>No active deliveries found.</Text>
+            <TouchableOpacity style={styles.bookNowBtn} onPress={() => navigation.navigate('SendParcel')}>
+              <Text style={styles.bookNowTxt}>Book a delivery now</Text>
+            </TouchableOpacity>
+          </View>
+        )}
         
         <View style={styles.spacer} />
       </ScrollView>
@@ -133,6 +244,7 @@ export default function CustomerHomeScreen() {
   );
 }
 
+// Sub-components
 const ActionCard = forwardRef(({ image, title, desc, accentColor, onPress }: any, ref: any) => {
   return (
     <View ref={ref} collapsable={false} style={styles.actionCardWrapper}>
@@ -140,7 +252,7 @@ const ActionCard = forwardRef(({ image, title, desc, accentColor, onPress }: any
         style={({ pressed }) => [
           styles.actionCard, 
           { 
-            backgroundColor: pressed ? 'rgba(57, 181, 168, 0.15)' : '#fff',
+            backgroundColor: pressed ? 'rgba(57, 181, 168, 0.15)' : '#fff', // visible dark bluish/teal tap highlight
             borderColor: pressed ? '#39B5A8' : 'rgba(57, 181, 168, 0.15)'
           },
           pressed && { transform: [{ scale: 0.96 }] }
@@ -168,6 +280,7 @@ function DeliveryItem({ id, location, time, status, statusColor, statusBg }: any
   
   return (
     <View style={styles.deliveryItem}>
+      {/* Top half */}
       <View style={styles.deliveryTopRow}>
         <View style={styles.deliveryIconBox}>
           <Package size={24} color="#39B5A8" />
@@ -187,6 +300,7 @@ function DeliveryItem({ id, location, time, status, statusColor, statusBg }: any
 
       <View style={styles.deliveryDivider} />
 
+      {/* Bottom half */}
       <View style={styles.deliveryBottomRow}>
         <View style={[styles.statusBadge, { backgroundColor: statusBg }]}>
           <Text style={[styles.statusBadgeText, { color: statusColor }]}>{status.toUpperCase()}</Text>
@@ -194,7 +308,7 @@ function DeliveryItem({ id, location, time, status, statusColor, statusBg }: any
 
         <TouchableOpacity 
           style={styles.trackBtn} 
-          onPress={() => {}}
+          onPress={() => navigation.navigate('TrackPackage')}
           activeOpacity={0.8}
         >
           <Text style={styles.trackBtnText}>TRACK</Text>
@@ -357,5 +471,17 @@ const styles = StyleSheet.create({
   },
   spacer: {
     height: 40
+  },
+  emptyState: {
+    alignItems: 'center', justifyContent: 'center', paddingVertical: 40, backgroundColor: '#fff', borderRadius: 24, borderWidth: 1, borderColor: 'rgba(57, 181, 168, 0.1)', marginTop: 8,
+  },
+  emptyText: {
+    fontSize: 14, fontWeight: '700', color: '#64748b', marginTop: 12, marginBottom: 20
+  },
+  bookNowBtn: {
+    backgroundColor: '#39B5A8', paddingHorizontal: 24, paddingVertical: 12, borderRadius: 16,
+  },
+  bookNowTxt: {
+    color: '#fff', fontWeight: '900', fontSize: 13, textTransform: 'uppercase', letterSpacing: 1
   }
 });

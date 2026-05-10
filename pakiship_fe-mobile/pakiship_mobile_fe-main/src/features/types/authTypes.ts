@@ -8,6 +8,7 @@ export type SignupRequest = {
   city: string;
   province: string;
   password: string;
+  documents?: string[];
 };
 
 export type LoginRequest = {

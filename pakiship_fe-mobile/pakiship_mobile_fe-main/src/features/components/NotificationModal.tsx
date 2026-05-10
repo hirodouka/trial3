@@ -1,32 +1,17 @@
-import React from 'react';
-import { View, Text, Modal, TouchableOpacity, ScrollView, StyleSheet, Pressable, Dimensions } from 'react-native';
-import { X, Package, Gift, ShieldAlert, Clock } from 'lucide-react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, Modal, TouchableOpacity, ScrollView, StyleSheet, Pressable, Dimensions, ActivityIndicator } from 'react-native';
+import { X, Package, Gift, ShieldAlert, Clock, BellOff } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { apiRequest } from '../services/api';
 
 interface NotificationItem {
   id: string;
   title: string;
-  desc: string;
+  message: string;
   time: string;
-  type: 'delivery' | 'promo' | 'security';
+  type: 'delivery' | 'promo' | 'system';
+  isRead: boolean;
 }
-
-const NOTIFICATIONS: NotificationItem[] = [
-  { 
-    id: '1', 
-    title: 'Package In Transit', 
-    desc: 'Your parcel PKS-2024-001 is on its way to Makati City.', 
-    time: '2 mins ago', 
-    type: 'delivery' 
-  },
-  { 
-    id: '2', 
-    title: 'Weekend Flash Sale!', 
-    desc: 'Get 20% off on all inter-city deliveries this Saturday.', 
-    time: '1 hour ago', 
-    type: 'promo' 
-  },
-];
 
 interface Props {
   isOpen: boolean;
@@ -35,12 +20,37 @@ interface Props {
 
 export default function NotificationModal({ isOpen, onClose }: Props) {
   const insets = useSafeAreaInsets();
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [loading, setLoading] = useState(false);
   
+  const fetchNotifications = async () => {
+    try {
+      setLoading(true);
+      const res = await apiRequest('/pakiship/mobile/customer/notifications');
+      setNotifications(res.notifications || []);
+      
+      // Mark all as read if there are unread notifications
+      if ((res.notifications || []).some((n: any) => !n.isRead)) {
+        await apiRequest('/pakiship/mobile/customer/notifications/read-all', { method: 'PATCH' });
+      }
+    } catch (error) {
+      console.error('Failed to fetch notifications:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      fetchNotifications();
+    }
+  }, [isOpen]);
+
   const getIcon = (type: string) => {
     switch (type) {
       case 'delivery': return { icon: Package, color: '#39B5A8', bg: '#F0F9F8' };
       case 'promo': return { icon: Gift, color: '#A855F7', bg: '#F3E8FF' };
-      case 'security': return { icon: ShieldAlert, color: '#F59E0B', bg: '#FEF3C7' };
+      case 'system': return { icon: ShieldAlert, color: '#F59E0B', bg: '#FEF3C7' };
       default: return { icon: Package, color: '#9CA3AF', bg: '#F3F4F6' };
     }
   };
@@ -52,32 +62,42 @@ export default function NotificationModal({ isOpen, onClose }: Props) {
         
         <View style={[styles.modalContainer, { top: insets.top + 60 }]}>
           <View style={styles.header}>
-            <Text style={styles.title}>NOTIFICATIONS ({NOTIFICATIONS.length})</Text>
+            <Text style={styles.title}>NOTIFICATIONS ({notifications.length})</Text>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
               <X size={20} color="#9CA3AF" />
             </TouchableOpacity>
           </View>
 
           <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
-            {NOTIFICATIONS.map((item) => {
-              const { icon: Icon, color, bg } = getIcon(item.type);
-              
-              return (
-                <TouchableOpacity key={item.id} style={styles.card}>
-                  <View style={[styles.iconBox, { backgroundColor: bg }]}>
-                    <Icon size={20} color={color} />
-                  </View>
-                  <View style={styles.content}>
-                    <Text style={styles.itemTitle}>{item.title}</Text>
-                    <Text style={styles.itemDesc}>{item.desc}</Text>
-                    <View style={styles.timeRow}>
-                       <Clock size={10} color="#9CA3AF" />
-                       <Text style={styles.itemTime}>{item.time}</Text>
+            {loading ? (
+              <ActivityIndicator size="small" color="#39B5A8" style={{ marginVertical: 40 }} />
+            ) : notifications.length === 0 ? (
+              <View style={styles.emptyState}>
+                <BellOff size={40} color="#E2E8F0" />
+                <Text style={styles.emptyText}>No notifications yet</Text>
+              </View>
+            ) : (
+              notifications.map((item) => {
+                const { icon: Icon, color, bg } = getIcon(item.type);
+                
+                return (
+                  <TouchableOpacity key={item.id} style={styles.card}>
+                    <View style={[styles.iconBox, { backgroundColor: bg }]}>
+                      <Icon size={20} color={color} />
                     </View>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
+                    <View style={styles.content}>
+                      <Text style={styles.itemTitle}>{item.title}</Text>
+                      <Text style={styles.itemDesc}>{item.message}</Text>
+                      <View style={styles.timeRow}>
+                         <Clock size={10} color="#9CA3AF" />
+                         <Text style={styles.itemTime}>{item.time}</Text>
+                      </View>
+                    </View>
+                    {!item.isRead && <View style={styles.unreadDot} />}
+                  </TouchableOpacity>
+                );
+              })
+            )}
           </ScrollView>
         </View>
       </View>
@@ -160,5 +180,23 @@ const styles = StyleSheet.create({
     fontSize: 11, 
     fontWeight: '800', 
     color: '#9CA3AF',
+  },
+  emptyState: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 60,
+  },
+  emptyText: {
+    fontSize: 13,
+    fontWeight: 'bold',
+    color: '#9CA3AF',
+    marginTop: 12,
+  },
+  unreadDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#39B5A8',
+    marginTop: 6,
   },
 });

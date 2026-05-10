@@ -24,6 +24,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   ios: {
     supportsTablet: true,
+    config: {
+      googleMapsApiKey: 'AIzaSyCuUv6DYuvUrLJLAitwKWirrQe2xwgqscA',
+    },
   },
   android: {
     adaptiveIcon: {
@@ -33,6 +36,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       monochromeImage: './src/assets/android-icon-monochrome.png',
     },
     package: 'com.anonymous.PakiShipMobile',
+    config: {
+      googleMaps: {
+        apiKey: 'AIzaSyCuUv6DYuvUrLJLAitwKWirrQe2xwgqscA',
+      },
+    },
   },
   web: {
     favicon: './src/assets/favicon.png',

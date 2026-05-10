@@ -11,3 +11,18 @@ create table if not exists public.parcel_service_selections (
 
 create index if not exists parcel_service_selections_hub_id_idx
   on public.parcel_service_selections (hub_id);
+
+-- Enable RLS
+alter table public.parcel_service_selections enable row level security;
+
+-- Policies
+create policy "Users can manage their own service selections"
+  on public.parcel_service_selections
+  for all
+  using (
+    exists (
+      select 1 from public.parcel_drafts
+      where id = parcel_service_selections.parcel_draft_id
+      and user_id = auth.uid()
+    )
+  );

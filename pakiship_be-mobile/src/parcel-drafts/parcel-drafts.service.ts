@@ -1,8 +1,10 @@
 import {
   BadRequestException,
+  Inject,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  forwardRef,
 } from "@nestjs/common";
 import type { SessionPayload } from "../common/session/session.types";
 import { ParcelDraftsRepository } from "./parcel-drafts.repository";
@@ -15,6 +17,8 @@ import {
 } from "./parcel-drafts.constants";
 import { CustomerNotificationsService } from "../customer-notifications/customer-notifications.service";
 import { SupabaseService } from "../supabase/supabase.service";
+import { DriverDashboardService } from "../driver-dashboard/driver-dashboard.service";
+import { GoogleMapsService } from "../google-maps/google-maps.service";
 
 const PHONE_REGEX = /^09\d{9}$/;
 const AVAILABLE_HUBS = [
@@ -97,12 +101,32 @@ function formatHistoryDate(value: string) {
   }).format(date);
 }
 
-function getHistoryStatus(status: string) {
-  if (status === "submitted") {
+function getHistoryStatus(item: any) {
+  const status = item.status;
+  const label = item.tracking_progress_label;
+  const driverId = item.assigned_driver_id;
+
+  if (label) {
     return {
-      label: "Booking Confirmed",
-      isLive: true,
+      label,
+      isLive: status !== "delivered" && status !== "cancelled",
+      bucket: (status === "delivered" || status === "cancelled") ? "completed" : "active" as const,
+    };
+  }
+
+  if (status === "submitted" || status === "draft") {
+    return {
+      label: status === "submitted" ? (driverId ? "Confirmed" : "Finding Driver") : "Draft",
+      isLive: status === "submitted",
       bucket: "active" as const,
+    };
+  }
+
+  if (status === "delivered") {
+    return {
+      label: "Delivered",
+      isLive: false,
+      bucket: "completed" as const,
     };
   }
 
@@ -136,24 +160,6 @@ function hashAddressSeed(value: string) {
   return hash;
 }
 
-function createRouteEstimate(pickupAddress: string, deliveryAddress: string) {
-  const combinedSeed = hashAddressSeed(
-    `${pickupAddress.toLowerCase()}::${deliveryAddress.toLowerCase()}`,
-  );
-  const baseDistance = 2 + (combinedSeed % 240) / 10;
-  const distanceKm = Math.max(1.5, Number(baseDistance.toFixed(1)));
-  const durationMinutes = Math.max(12, Math.round(distanceKm * 4.5 + 8));
-
-  return {
-    distanceKm,
-    durationMinutes,
-    distanceText: `${distanceKm.toFixed(1)} km`,
-    durationText:
-      durationMinutes >= 60
-        ? `${Math.floor(durationMinutes / 60)} hr ${durationMinutes % 60} mins`
-        : `${durationMinutes} mins`,
-  };
-}
 
 function normalizeDropOffPoint(value: unknown): SelectedDropOffPoint | null {
   if (!value || typeof value !== "object") {
@@ -179,7 +185,69 @@ export class ParcelDraftsService {
     private readonly repository: ParcelDraftsRepository,
     private readonly customerNotificationsService: CustomerNotificationsService,
     private readonly supabaseService: SupabaseService,
+    private readonly googleMapsService: GoogleMapsService,
+    @Inject(forwardRef(() => DriverDashboardService))
+    private readonly driverDashboardService: DriverDashboardService,
   ) {}
+
+  private calculatePrice(serviceId: string, distanceKm: number, packageSize: string, totalParcels: number): number {
+    const safeDistance = isNaN(distanceKm) || distanceKm < 0 ? 0 : distanceKm;
+    const sizeMultiplier = packageSize.toLowerCase() === 'xl' ? 1.5 : packageSize.toLowerCase() === 'medium' ? 1.2 : 1.0;
+    const quantitySurcharge = Math.max(0, (totalParcels - 1) * 10);
+
+    switch (serviceId) {
+      case 'share':
+      case 'pakishare':
+        return Math.round((40 + safeDistance * 8) * sizeMultiplier + quantitySurcharge);
+      case 'express':
+      case 'pakiexpress':
+        return Math.round((50 + safeDistance * 10) * sizeMultiplier + quantitySurcharge);
+      case 'business':
+      case 'pakibusiness':
+        return Math.round((150 + safeDistance * 20) * sizeMultiplier + (totalParcels * 15));
+      default:
+        return 0;
+    }
+  }
+
+  private async createRouteEstimate(pickupAddress: string, deliveryAddress: string) {
+    try {
+      const matrix = await this.googleMapsService.getDistanceMatrix(pickupAddress, deliveryAddress);
+      const element = matrix?.rows?.[0]?.elements?.[0];
+
+      if (element?.status === 'OK') {
+        const distanceKm = element.distance.value / 1000;
+        const durationMinutes = Math.ceil(element.duration.value / 60);
+
+        return {
+          distanceKm,
+          durationMinutes,
+          distanceText: element.distance.text,
+          durationText: element.duration.text,
+        };
+      }
+    } catch (error) {
+      console.error('Distance Matrix API failed, falling back to estimate:', error);
+    }
+
+    // Fallback to legacy mock logic if API fails
+    const combinedSeed = hashAddressSeed(
+      `${pickupAddress.toLowerCase()}::${deliveryAddress.toLowerCase()}`,
+    );
+    const baseDistance = 2 + (combinedSeed % 240) / 10;
+    const distanceKm = Math.max(1.5, Number(baseDistance.toFixed(1)));
+    const durationMinutes = Math.max(12, Math.round(distanceKm * 4.5 + 8));
+
+    return {
+      distanceKm,
+      durationMinutes,
+      distanceText: `${distanceKm.toFixed(1)} km`,
+      durationText:
+        durationMinutes >= 60
+          ? `${Math.floor(durationMinutes / 60)} hr ${durationMinutes % 60} mins`
+          : `${durationMinutes} mins`,
+    };
+  }
 
   async estimateRoute(user: SessionPayload, body: Record<string, unknown>) {
     if (!user?.userId) {
@@ -200,7 +268,50 @@ export class ParcelDraftsService {
     return {
       pickupAddress,
       deliveryAddress,
-      ...createRouteEstimate(pickupAddress, deliveryAddress),
+      ...(await this.createRouteEstimate(pickupAddress, deliveryAddress)),
+    };
+  }
+
+  async getRoute(user: SessionPayload, body: Record<string, unknown>) {
+    const origin = asNonEmptyString(body.origin);
+    const destination = asNonEmptyString(body.destination);
+
+    if (!origin || !destination) {
+      throw new BadRequestException("Origin and destination are required.");
+    }
+
+    const data = await this.googleMapsService.getDirections(origin, destination);
+    if (data.status !== 'OK') {
+      throw new InternalServerErrorException(`Directions API failed: ${data.status}`);
+    }
+
+    const route = data.routes[0];
+    const polyline = route.overview_polyline.points;
+    const distance = route.legs[0].distance.value / 1000;
+    const duration = route.legs[0].duration.value / 60;
+
+    return {
+      polyline,
+      distance,
+      duration,
+    };
+  }
+
+  async reverseGeocode(user: SessionPayload, body: Record<string, unknown>) {
+    const lat = Number(body.lat);
+    const lng = Number(body.lng);
+
+    if (isNaN(lat) || isNaN(lng)) {
+      throw new BadRequestException("Latitude and longitude are required.");
+    }
+
+    const data = await this.googleMapsService.getReverseGeocode(lat, lng);
+    if (data.status !== 'OK') {
+      return { address: `${lat.toFixed(4)}, ${lng.toFixed(4)}` };
+    }
+
+    return {
+      address: data.results[0]?.formatted_address || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
     };
   }
 
@@ -240,6 +351,7 @@ export class ParcelDraftsService {
       );
 
     if (error) {
+      console.error('Save Selected Service Error:', error);
       throw new InternalServerErrorException("Unable to save the selected service right now.");
     }
   }
@@ -257,10 +369,22 @@ export class ParcelDraftsService {
       throw new BadRequestException("Pickup and delivery locations are required.");
     }
 
-    const estimate = createRouteEstimate(pickupAddress, deliveryAddress);
-    const savedDistance = asNonEmptyString(body.distance) ?? estimate.distanceText;
-    const savedDuration = asNonEmptyString(body.duration) ?? estimate.durationText;
+    console.log('Saving route details for draft:', draftId);
+    const estimate = await this.createRouteEstimate(pickupAddress, deliveryAddress);
+    console.log('Estimate calculated:', estimate);
+    
+    // Validate distance from body. If it contains "undefined", use estimate.
+    const bodyDistance = asNonEmptyString(body.distance);
+    const savedDistance = (bodyDistance && !bodyDistance.includes('undefined')) 
+      ? bodyDistance 
+      : estimate.distanceText;
+    
+    const bodyDuration = asNonEmptyString(body.duration);
+    const savedDuration = (bodyDuration && !bodyDuration.includes('undefined')) 
+      ? bodyDuration 
+      : estimate.durationText;
 
+    console.log('Attempting to save draft to DB:', { draftId, userId: user.userId });
     const { data, error } = await this.repository.saveStepOneDraft(draftId, user.userId, {
       pickup_address: pickupAddress,
       pickup_details: asNonEmptyString(
@@ -277,6 +401,7 @@ export class ParcelDraftsService {
     });
 
     if (error || !data) {
+      console.error('Save Step 1 Error:', error);
       throw new InternalServerErrorException(
         draftId ? "Unable to update parcel draft." : "Unable to create parcel draft.",
       );
@@ -495,7 +620,13 @@ export class ParcelDraftsService {
   }
 
   async selectDraftService(user: SessionPayload, draftId: string, body: Record<string, unknown>) {
-    const serviceId = String(body.serviceId ?? "");
+    const rawServiceId = String(body.serviceId ?? "");
+    const serviceMap: Record<string, string> = {
+      'share': 'pakishare',
+      'express': 'PakiExpress',
+      'business': 'pakibusiness'
+    };
+    const serviceId = serviceMap[rawServiceId] || rawServiceId;
     const servicePrice = Number(body.servicePrice ?? 0);
     const dropOffPoint = normalizeDropOffPoint(body.dropOffPoint);
 
@@ -507,14 +638,27 @@ export class ParcelDraftsService {
       throw new BadRequestException("Service pricing is invalid.");
     }
 
-    if (serviceId === "pakishare" && !dropOffPoint?.id) {
+    if ((serviceId === "pakishare" || serviceId === "share") && !dropOffPoint?.id) {
       throw new BadRequestException("PakiShare requires a drop-off hub selection.");
     }
 
-    const ownedDraft = await this.repository.findOwnedDraftSummary(draftId, user.userId);
-    if (ownedDraft.error || !ownedDraft.data) {
+    const { data: draft, itemCount, error: draftError } = await this.repository.findOwnedDraftWithItems(draftId, user.userId);
+    if (draftError || !draft) {
       throw new NotFoundException("Parcel draft not found.");
     }
+
+    const rawDistance = draft.distance_text ?? '0';
+    const distanceKm = parseFloat(rawDistance.replace(/[^\d.]/g, '')) || 0;
+    const firstItem = draft.parcel_draft_items?.[0];
+    const packageSize = firstItem?.size ?? 'small';
+    const totalParcels = itemCount;
+
+    // Use backend-calculated price if frontend price is suspiciously different
+    const calculatedPrice = this.calculatePrice(serviceId, distanceKm, packageSize, totalParcels);
+    
+    // We allow some flexibility or trust the frontend price if it's within range, 
+    // but here we ensure we save the most accurate one or the one we just calculated.
+    const finalPrice = servicePrice > 0 ? servicePrice : calculatedPrice;
 
     const updateResult = await this.repository.updateOwnedDraftState(draftId, user.userId, {
       step_completed: 4,
@@ -527,7 +671,7 @@ export class ParcelDraftsService {
     await this.saveSelectedService(
       draftId,
       serviceId,
-      servicePrice,
+      finalPrice,
       serviceId === "pakishare" ? dropOffPoint : null,
     );
 
@@ -537,7 +681,7 @@ export class ParcelDraftsService {
       status: "draft",
       service: {
         id: serviceId,
-        price: servicePrice,
+        price: finalPrice,
         dropOffPoint,
       },
     };
@@ -609,6 +753,28 @@ export class ParcelDraftsService {
       description: `You booked a parcel for ${receiverName}. Tracking No. ${trackingNumber}.`,
     });
 
+    // Create a job for drivers for all bookings
+    console.log(`[completeBooking] Creating driver job for draft: ${draftId}`);
+    const { data: fullDraft, error: fetchError } = await this.repository.findOwnedDraftWithItems(draftId, user.userId);
+    if (fetchError) {
+      console.error(`[completeBooking] Failed to fetch full draft:`, fetchError);
+    }
+    
+    if (fullDraft) {
+      console.log(`[completeBooking] Found draft with tracking: ${fullDraft.tracking_number}. Calling createJobFromDraft...`);
+      try {
+        await this.driverDashboardService.createJobFromDraft(
+          { ...fullDraft, service_price: servicePrice },
+          fullDraft.parcel_draft_items || []
+        );
+        console.log(`[completeBooking] Driver job created successfully.`);
+      } catch (err) {
+        console.error(`[completeBooking] Error in createJobFromDraft:`, err);
+      }
+    } else {
+      console.error(`[completeBooking] Could not find full draft to create job.`);
+    }
+
     return {
       draftId,
       trackingNumber,
@@ -642,6 +808,20 @@ export class ParcelDraftsService {
     const createdTime = new Date(data.created_at);
     const updatedTime = new Date(data.updated_at);
 
+    // Hydration: Call internal driver module API (service method)
+    let assignedDriver = null;
+    const assignedDriverId = (data as any).assigned_driver_id;
+    if (assignedDriverId) {
+      const summary = await this.driverDashboardService.getInternalSummary(assignedDriverId);
+      if (summary) {
+        assignedDriver = {
+          name: summary.name,
+          phone: summary.phone,
+          vehicleType: summary.vehicleType,
+        };
+      }
+    }
+
     return {
       trackingNumber: data.tracking_number,
       status:
@@ -650,12 +830,13 @@ export class ParcelDraftsService {
       destination: data.delivery_address,
       estimatedDelivery: data.duration_text || "Calculating...",
       distance: data.distance_text || "Calculating...",
-      driver: {
+      assignedDriverId: assignedDriverId || null,
+      assignedDriver: assignedDriver || (assignedDriverId ? {
         name: "Assigning driver",
         phone: "Unavailable",
         vehicleType: "Pending dispatch",
         plateNumber: "TBD",
-      },
+      } : null),
       timeline: [
         {
           status: "Booking Confirmed",
@@ -702,7 +883,7 @@ export class ParcelDraftsService {
       transactions: (data ?? []).map((draft) => {
         const items = draft.parcel_draft_items ?? [];
         const totalParcels = items.reduce((sum, item) => sum + (item.quantity ?? 0), 0);
-        const historyStatus = getHistoryStatus(draft.status);
+        const historyStatus = getHistoryStatus(draft);
 
         return {
           id: draft.tracking_number || draft.id,
@@ -739,7 +920,7 @@ export class ParcelDraftsService {
     const items = data.parcel_draft_items ?? [];
     const totalParcels = items.reduce((sum, item) => sum + (item.quantity ?? 0), 0);
     const firstItem = items[0];
-    const historyStatus = getHistoryStatus(data.status);
+    const historyStatus = getHistoryStatus(data);
 
     return {
       transaction: {

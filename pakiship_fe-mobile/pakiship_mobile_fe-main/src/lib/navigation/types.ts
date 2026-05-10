@@ -26,8 +26,14 @@ export type RootStackParamList = {
   JobDetails: { id: string };
   UpdateStatus: { id: string };
   DriverProfile: undefined;
-  CustomerHome: undefined;
+  Home: undefined;
+  EditProfile: undefined;
+  SendParcel: undefined;
+  TrackPackage: undefined;
+  History: undefined;
   OperatorHome: undefined;
   OperatorProfile: undefined;
   ReceiveParcel: undefined;
+  ManualEntry: undefined;
+  RateReview: undefined;
 };

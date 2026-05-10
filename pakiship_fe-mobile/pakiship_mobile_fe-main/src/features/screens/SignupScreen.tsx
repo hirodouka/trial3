@@ -46,10 +46,13 @@ export default function SignupScreen() {
 
   const handleContinue = () => {
     if (isFormValid) {
+      const [m, d, y] = dob.split('/');
+      const isoDob = `${y}-${m}-${d}`;
+      
       navigation.navigate('SignupStep2', {
         role,
         fullName: fullName.trim(),
-        dob,
+        dob: isoDob,
         mobile,
         email: email.trim().toLowerCase(),
       });
@@ -113,7 +116,7 @@ export default function SignupScreen() {
                 <Calendar color="#39B5A8" size={22} strokeWidth={2} />
                 <TextInput
                   className="flex-1 ml-4 text-[15px] text-dark font-medium leading-tight p-0"
-                  placeholder="dd/mm/yyyy"
+                  placeholder="mm/dd/yyyy"
                   placeholderTextColor="#B0BDBA"
                   keyboardType="numeric"
                   maxLength={10}

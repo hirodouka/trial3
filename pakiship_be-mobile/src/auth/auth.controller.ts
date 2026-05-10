@@ -217,4 +217,10 @@ export class AuthController {
       user: session,
     };
   }
+
+  @Post("logout")
+  logout(@Res({ passthrough: true }) response: Response) {
+    response.clearCookie(SESSION_COOKIE, getSessionCookieOptions());
+    return { message: "Logged out successfully" };
+  }
 }

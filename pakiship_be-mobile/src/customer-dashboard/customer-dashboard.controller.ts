@@ -17,12 +17,12 @@ function getSessionUser(request: Request) {
   return (request as Request & { user: SessionPayload }).user;
 }
 
-@Controller("customer")
+@Controller("pakiship/mobile/customer")
 @UseGuards(SessionAuthGuard)
 export class CustomerDashboardController {
   constructor(private readonly customerDashboardService: CustomerDashboardService) {}
 
-  @Get("dashboard/active-deliveries")
+  @Get("active-deliveries")
   getActiveDeliveries(
     @Req() request: Request,
     @Query("search") search?: string,

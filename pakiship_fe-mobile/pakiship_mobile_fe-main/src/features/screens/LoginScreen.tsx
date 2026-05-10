@@ -126,7 +126,7 @@ export default function LoginScreen({ onBackToLauncher }: LoginScreenProps) {
 
       navigation.reset({
         index: 0,
-        routes: [{ name: 'CustomerHome' }],
+        routes: [{ name: 'Home' }],
       });
     } catch (error) {
       setLoginError(
